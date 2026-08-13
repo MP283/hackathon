@@ -1,0 +1,32 @@
+{
+  "name": "codeoptimizer-backend",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "server": "npx --yes tsx server.ts",
+    "agent": "npx --yes tsx cli.ts",
+    "test:analysis": "npx --yes tsx analyze-sample.ts",
+    "test:metrics": "npx --yes tsx metrics-sample.ts",
+    "test:optimizer": "npx --yes tsx optimizer-sample.ts",
+    "test:pipeline": "npx --yes tsx pipeline-sample.ts"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "@hono/node-server": "^2.1.0",
+    "@x402-avm/avm": "^2.6.1",
+    "@x402-avm/core": "^2.6.1",
+    "@x402-avm/hono": "^2.6.1",
+    "@x402/avm": "^2.21.0",
+    "@x402/core": "^2.21.0",
+    "@x402/fetch": "^2.21.0",
+    "@x402/hono": "^2.21.0",
+    "algosdk": "^3.6.0",
+    "dotenv": "^17.4.2",
+    "groq-sdk": "^1.5.0",
+    "hono": "^4.13.1"
+  }
+}

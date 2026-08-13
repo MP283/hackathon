@@ -1,0 +1,383 @@
+{
+  "decision": {
+    "shouldOptimize": true,
+    "reason": "Plausible gas inefficiency due to repeated App.globalGet calls, redundant Seq wrapping, and unnecessary nested Seq.",
+    "priority": "high"
+  },
+  "postDecision": {
+    "useOptimized": false,
+    "reason": "The optimizer did not return TEAL that passed deterministic validation."
+  },
+  "action": "kept_original",
+  "selectedCode": "from pyteal import *\n\n\"\"\"\nInefficient Counter App (intentionally sloppy for demo purposes)\nCommon issues on purpose:\n- Repeated App.globalGet calls instead of caching in ScratchVar\n- Redundant Seq wrapping single expressions\n- Using Int(0)/Int(1) comparisons instead of native boolean ops\n- No short-circuiting; checks unrelated conditions before cheap ones\n\"\"\"\n\ndef approval_program():\n    counter_key = Bytes(\"counter\")\n\n    handle_creation = Seq(\n        App.globalPut(counter_key, Int(0)),\n        Return(Int(1))\n    )\n\n    # BAD: fetches global state 3 separate times instead of once into a ScratchVar\n    handle_optin = Seq(\n        Assert(App.globalGet(counter_key) >= Int(0)),\n        Assert(App.globalGet(counter_key) < Int(1000000)),\n        App.globalPut(counter_key, App.globalGet(counter_key) + Int(1)),\n        Return(Int(1))\n    )\n\n    # BAD: expensive Txn.sender() comparison repeated across branches\n    # instead of computed once into a scratch variable\n    handle_increment = Seq(\n        If(Txn.sender() == Global.creator_address())\n        .Then(Seq(\n            App.globalPut(counter_key, App.globalGet(counter_key) + Int(1)),\n            Return(Int(1))\n        ))\n        .ElseIf(Txn.sender() == Global.creator_address())  # duplicate, dead branch\n        .Then(Seq(\n            App.globalPut(counter_key, App.globalGet(counter_key) + Int(2)),\n            Return(Int(1))\n        ))\n        .Else(Return(Int(0)))\n    )\n\n    # BAD: unnecessary nested Seq around a single expression\n    handle_noop = Seq(\n        Seq(\n            Return(Int(1))\n        )\n    )\n\n    program = Cond(\n        [Txn.application_id() == Int(0), handle_creation],\n        [Txn.on_completion() == OnComplete.OptIn, handle_optin],\n        [Txn.on_completion() == OnComplete.NoOp, handle_increment],\n        [Txn.on_completion() == OnComplete.CloseOut, handle_noop],\n    )\n\n    return program\n\ndef clear_state_program():\n    return Return(Int(1))\n\nif __name__ == \"__main__\":\n    with open(\"counter_approval.teal\", \"w\") as f:\n        compiled = compileTeal(approval_program(), mode=Mode.Application, version=8)\n        f.write(compiled)\n\n    with open(\"counter_clear.teal\", \"w\") as f:\n        compiled = compileTeal(clear_state_program(), mode=Mode.Application, version=8)\n        f.write(compiled)",
+  "payment": {
+    "amount": "10000",
+    "network": "algorand:SGO1GKSzyE7IEPItTxCByw9x8FmnrCDexi9/cOUJOiI=",
+    "payTo": "KL6ZYUP37D2D4ETGIW4B2ZI6R7UZYXPV67YEKR7FA56DUWHJ7FLV56DZZE"
+  },
+  "receipt": {
+    "success": true,
+    "transaction": "6YRX2OX7PIQF6VA3NLCCKOMGLO4OYOW75PFNLFFYZOVFGRIA5WGQ",
+    "network": "algorand:SGO1GKSzyE7IEPItTxCByw9x8FmnrCDexi9/cOUJOiI=",
+    "payer": "KL6ZYUP37D2D4ETGIW4B2ZI6R7UZYXPV67YEKR7FA56DUWHJ7FLV56DZZE"
+  },
+  "report": {
+    "pipeline": [
+      {
+        "name": "static_analyzer",
+        "label": "Static Analyzer",
+        "status": "complete",
+        "detail": "3 deterministic finding(s)"
+      },
+      {
+        "name": "deterministic_findings",
+        "label": "Deterministic Findings",
+        "status": "complete",
+        "detail": "3 grounded issue(s)"
+      },
+      {
+        "name": "deterministic_optimization",
+        "label": "Optimization Engine",
+        "status": "complete",
+        "detail": "1 rewrite proposal(s)"
+      },
+      {
+        "name": "slm_enrichment",
+        "label": "SLM Explanation",
+        "status": "complete",
+        "detail": "Explanations grounded in analyzer output"
+      },
+      {
+        "name": "final_report",
+        "label": "Final Report",
+        "status": "complete",
+        "detail": "3 enriched issue(s)"
+      }
+    ],
+    "overall_summary": "Explaining deterministic findings from the provided static analysis.",
+    "efficiency_score": 94,
+    "total_issues": 3,
+    "estimated_total_savings": "~23 opcode budget saved",
+    "deterministic_findings": [
+      {
+        "id": "repeated_global_get-1",
+        "category": "repeated_global_get",
+        "severity": "high",
+        "title": "Repeated global read: counter_key",
+        "description": "Global state key \"counter_key\" is read 5 times. Cache it in a scratch variable after the first read.",
+        "line_reference": "lines 22, 23, 24, 33, 38",
+        "lines": [
+          22,
+          23,
+          24,
+          33,
+          38
+        ],
+        "suggested_fix": "Store the first global \"counter_key\" read in a scratch var and reuse it.",
+        "estimated_savings": "~16 opcode budget saved"
+      },
+      {
+        "id": "duplicate_computation-1",
+        "category": "duplicate_computation",
+        "severity": "medium",
+        "title": "Duplicate PyTeal expression",
+        "description": "The expression \"App.globalPut(counter_key, App.globalGet(counter_key) + Int(1)),\" appears 2 times.",
+        "line_reference": "lines 24, 33",
+        "lines": [
+          24,
+          33
+        ],
+        "suggested_fix": "Bind the repeated expression to a ScratchVar or local variable once.",
+        "estimated_savings": "~5 opcode budget saved"
+      },
+      {
+        "id": "constant_folding-1",
+        "category": "constant_folding",
+        "severity": "low",
+        "title": "PyTeal constant expression can be folded",
+        "description": "Int(0)/Int(1) always evaluates to 0.",
+        "line_reference": "line 8",
+        "lines": [
+          8
+        ],
+        "suggested_fix": "Replace it with Int(0).",
+        "estimated_savings": "~2 opcode budget saved"
+      }
+    ],
+    "issues": [
+      {
+        "id": 1,
+        "finding_id": "repeated_global_get-1",
+        "category": "repeated_global_get",
+        "severity": "high",
+        "priority": 1,
+        "line_reference": "lines 22, 23, 24, 33, 38",
+        "title": "Repeated global read: counter_key",
+        "description": "Global state key \"counter_key\" is read 5 times. Cache it in a scratch variable after the first read.",
+        "explanation": "The global state key \"counter_key\" is read 5 times. This can be optimized by caching it in a scratch variable after the first read.",
+        "optimization_suggestion": "Store the first global \"counter_key\" read in a scratch var and reuse it.",
+        "optimized_snippet": "counter_key_cache.store(App.globalGet(counter_key))\n...\ncounter_key_cache.load()",
+        "reasoning": "Repeated global reads can be avoided by storing the result in a scratch variable.",
+        "confidence": "high",
+        "estimated_impact": "~16 opcode budget saved",
+        "suggested_fix": "Store the first global \"counter_key\" read in a scratch var and reuse it.",
+        "estimated_savings": "~16 opcode budget saved",
+        "source": "static+slm"
+      },
+      {
+        "id": 2,
+        "finding_id": "duplicate_computation-1",
+        "category": "duplicate_computation",
+        "severity": "medium",
+        "priority": 2,
+        "line_reference": "lines 24, 33",
+        "title": "Duplicate PyTeal expression",
+        "description": "The expression \"App.globalPut(counter_key, App.globalGet(counter_key) + Int(1)),\" appears 2 times.",
+        "explanation": "The expression \"App.globalPut(counter_key, App.globalGet(counter_key) + Int(1)),\" appears 2 times. This can be optimized by binding it to a scratch variable or local variable once.",
+        "optimization_suggestion": "Bind the repeated expression to a ScratchVar or local variable once.",
+        "optimized_snippet": "counter_key_cache.store(App.globalGet(counter_key) + Int(1))\n...\ncounter_key_cache.load() + Int(1)",
+        "reasoning": "Duplicate computations can be avoided by storing the result in a scratch variable.",
+        "confidence": "high",
+        "estimated_impact": "~5 opcode budget saved",
+        "suggested_fix": "Bind the repeated expression to a ScratchVar or local variable once.",
+        "estimated_savings": "~5 opcode budget saved",
+        "source": "static+slm"
+      },
+      {
+        "id": 3,
+        "finding_id": "constant_folding-1",
+        "category": "constant_folding",
+        "severity": "low",
+        "priority": 3,
+        "line_reference": "line 8",
+        "title": "PyTeal constant expression can be folded",
+        "description": "Int(0)/Int(1) always evaluates to 0.",
+        "explanation": "The expression \"Int(0)\" can be folded to a constant value.",
+        "optimization_suggestion": "Replace it with Int(0).",
+        "optimized_snippet": "Int(0)",
+        "reasoning": "Constant expressions can be optimized by folding them.",
+        "confidence": "high",
+        "estimated_impact": "~2 opcode budget saved",
+        "suggested_fix": "Replace it with Int(0).",
+        "estimated_savings": "~2 opcode budget saved",
+        "source": "static+slm"
+      }
+    ],
+    "static_analysis": {
+      "input_type": "pyteal",
+      "program_size": {
+        "lines": 59,
+        "instructions": 59,
+        "bytes": 2292
+      },
+      "opcode_counts": {
+        "app.global_get": 5,
+        "app.local_get": 0,
+        "txn.field": 7,
+        "assert": 2,
+        "return": 7,
+        "branch": 2
+      },
+      "global_get_reads": {
+        "counter_key": 5
+      },
+      "local_get_reads": {},
+      "total_opcodes": 23,
+      "issues": [
+        {
+          "id": "repeated_global_get-1",
+          "category": "repeated_global_get",
+          "severity": "high",
+          "title": "Repeated global read: counter_key",
+          "description": "Global state key \"counter_key\" is read 5 times. Cache it in a scratch variable after the first read.",
+          "line_reference": "lines 22, 23, 24, 33, 38",
+          "lines": [
+            22,
+            23,
+            24,
+            33,
+            38
+          ],
+          "suggested_fix": "Store the first global \"counter_key\" read in a scratch var and reuse it.",
+          "estimated_savings": "~16 opcode budget saved"
+        },
+        {
+          "id": "duplicate_computation-1",
+          "category": "duplicate_computation",
+          "severity": "medium",
+          "title": "Duplicate PyTeal expression",
+          "description": "The expression \"App.globalPut(counter_key, App.globalGet(counter_key) + Int(1)),\" appears 2 times.",
+          "line_reference": "lines 24, 33",
+          "lines": [
+            24,
+            33
+          ],
+          "suggested_fix": "Bind the repeated expression to a ScratchVar or local variable once.",
+          "estimated_savings": "~5 opcode budget saved"
+        },
+        {
+          "id": "constant_folding-1",
+          "category": "constant_folding",
+          "severity": "low",
+          "title": "PyTeal constant expression can be folded",
+          "description": "Int(0)/Int(1) always evaluates to 0.",
+          "line_reference": "line 8",
+          "lines": [
+            8
+          ],
+          "suggested_fix": "Replace it with Int(0).",
+          "estimated_savings": "~2 opcode budget saved"
+        }
+      ],
+      "efficiency_score": 94
+    },
+    "optimization_metrics": {
+      "gas_efficiency": {
+        "label": "Gas Efficiency",
+        "unit": "opcode budget",
+        "before": {
+          "value": 30,
+          "kind": "actual"
+        },
+        "after": {
+          "value": 21,
+          "kind": "estimated"
+        },
+        "delta": 9,
+        "delta_percent": 30,
+        "savings_kind": "estimated",
+        "note": "Before is summed TEAL opcode costs. After applies estimated opcode removals from static findings."
+      },
+      "memory_state": {
+        "label": "Memory / State",
+        "unit": "reads",
+        "before": {
+          "value": 12,
+          "kind": "actual"
+        },
+        "after": {
+          "value": 7,
+          "kind": "estimated"
+        },
+        "delta": 5,
+        "delta_percent": 41.7,
+        "savings_kind": "estimated",
+        "note": "Before counts txn/global/local/scratch reads. After removes estimated redundant state accesses."
+      },
+      "program_size": {
+        "label": "Program Size",
+        "unit": "B",
+        "before": {
+          "value": 2292,
+          "kind": "actual"
+        },
+        "after": {
+          "value": 2250,
+          "kind": "estimated"
+        },
+        "delta": 42,
+        "delta_percent": 1.8,
+        "savings_kind": "estimated",
+        "note": "Before is the actual submitted source size. After subtracts estimated bytes from removable instructions."
+      },
+      "breakdown": {
+        "actual": {
+          "opcode_budget": 30,
+          "state_reads": 12,
+          "program_bytes": 2292,
+          "instructions": 59
+        },
+        "estimated_savings": {
+          "opcode_budget": 9,
+          "state_reads": 5,
+          "program_bytes": 42
+        }
+      },
+      "footnotes": [
+        "Before values are deterministic measurements from the submitted code.",
+        "After values and percentage improvements are estimated projections, not compiled or executed results.",
+        "Gas efficiency uses TEAL opcode cost weights (e.g. balance = 11, most ops = 1)."
+      ]
+    },
+    "code_optimization": {
+      "original_code": "from pyteal import *\n\n\"\"\"\nInefficient Counter App (intentionally sloppy for demo purposes)\nCommon issues on purpose:\n- Repeated App.globalGet calls instead of caching in ScratchVar\n- Redundant Seq wrapping single expressions\n- Using Int(0)/Int(1) comparisons instead of native boolean ops\n- No short-circuiting; checks unrelated conditions before cheap ones\n\"\"\"\n\ndef approval_program():\n    counter_key = Bytes(\"counter\")\n\n    handle_creation = Seq(\n        App.globalPut(counter_key, Int(0)),\n        Return(Int(1))\n    )\n\n    # BAD: fetches global state 3 separate times instead of once into a ScratchVar\n    handle_optin = Seq(\n        Assert(App.globalGet(counter_key) >= Int(0)),\n        Assert(App.globalGet(counter_key) < Int(1000000)),\n        App.globalPut(counter_key, App.globalGet(counter_key) + Int(1)),\n        Return(Int(1))\n    )\n\n    # BAD: expensive Txn.sender() comparison repeated across branches\n    # instead of computed once into a scratch variable\n    handle_increment = Seq(\n        If(Txn.sender() == Global.creator_address())\n        .Then(Seq(\n            App.globalPut(counter_key, App.globalGet(counter_key) + Int(1)),\n            Return(Int(1))\n        ))\n        .ElseIf(Txn.sender() == Global.creator_address())  # duplicate, dead branch\n        .Then(Seq(\n            App.globalPut(counter_key, App.globalGet(counter_key) + Int(2)),\n            Return(Int(1))\n        ))\n        .Else(Return(Int(0)))\n    )\n\n    # BAD: unnecessary nested Seq around a single expression\n    handle_noop = Seq(\n        Seq(\n            Return(Int(1))\n        )\n    )\n\n    program = Cond(\n        [Txn.application_id() == Int(0), handle_creation],\n        [Txn.on_completion() == OnComplete.OptIn, handle_optin],\n        [Txn.on_completion() == OnComplete.NoOp, handle_increment],\n        [Txn.on_completion() == OnComplete.CloseOut, handle_noop],\n    )\n\n    return program\n\ndef clear_state_program():\n    return Return(Int(1))\n\nif __name__ == \"__main__\":\n    with open(\"counter_approval.teal\", \"w\") as f:\n        compiled = compileTeal(approval_program(), mode=Mode.Application, version=8)\n        f.write(compiled)\n\n    with open(\"counter_clear.teal\", \"w\") as f:\n        compiled = compileTeal(clear_state_program(), mode=Mode.Application, version=8)\n        f.write(compiled)",
+      "optimized_code": "from pyteal import *\n\n\"\"\"\nInefficient Counter App (intentionally sloppy for demo purposes)\nCommon issues on purpose:\n- Repeated App.globalGet calls instead of caching in ScratchVar\n- Redundant Seq wrapping single expressions\n- Using Int(0)/Int(1) comparisons instead of native boolean ops\n- No short-circuiting; checks unrelated conditions before cheap ones\n\"\"\"\n\ndef approval_program():\n    counter_key_cache = ScratchVar(TealType.uint64)\n    counter_key = Bytes(\"counter\")\n\n    handle_creation = Seq(\n        App.globalPut(counter_key, Int(0)),\n        Return(Int(1))\n    )\n\n    # BAD: fetches global state 3 separate times instead of once into a ScratchVar\n    handle_optin = Seq(\n        Assert(App.globalGet(counter_key)  # first read; store in counter_key_cache when compiling >= Int(0)),\n        Assert(counter_key_cache.load() < Int(1000000)),\n        App.globalPut(counter_key, counter_key_cache.load() + Int(1)),\n        Return(Int(1))\n    )\n\n    # BAD: expensive Txn.sender() comparison repeated across branches\n    # instead of computed once into a scratch variable\n    handle_increment = Seq(\n        If(Txn.sender() == Global.creator_address())\n        .Then(Seq(\n            App.globalPut(counter_key, counter_key_cache.load() + Int(1)),\n            Return(Int(1))\n        ))\n        .ElseIf(Txn.sender() == Global.creator_address())  # duplicate, dead branch\n        .Then(Seq(\n            App.globalPut(counter_key, counter_key_cache.load() + Int(2)),\n            Return(Int(1))\n        ))\n        .Else(Return(Int(0)))\n    )\n\n    # BAD: unnecessary nested Seq around a single expression\n    handle_noop = Seq(\n        Seq(\n            Return(Int(1))\n        )\n    )\n\n    program = Cond(\n        [Txn.application_id() == Int(0), handle_creation],\n        [Txn.on_completion() == OnComplete.OptIn, handle_optin],\n        [Txn.on_completion() == OnComplete.NoOp, handle_increment],\n        [Txn.on_completion() == OnComplete.CloseOut, handle_noop],\n    )\n\n    return program\n\ndef clear_state_program():\n    return Return(Int(1))\n\nif __name__ == \"__main__\":\n    with open(\"counter_approval.teal\", \"w\") as f:\n        compiled = compileTeal(approval_program(), mode=Mode.Application, version=8)\n        f.write(compiled)\n\n    with open(\"counter_clear.teal\", \"w\") as f:\n        compiled = compileTeal(clear_state_program(), mode=Mode.Application, version=8)\n        f.write(compiled)",
+      "proposals": [
+        {
+          "id": "proposal-1",
+          "optimization": "Cache repeated state read",
+          "reason": "App.globalGet(counter_key) appears 5 times.",
+          "estimated_improvement": "4 fewer global reads",
+          "original_snippet": "App.globalGet(counter_key)\n...\nApp.globalGet(counter_key)",
+          "optimized_snippet": "App.globalGet(counter_key)\ncounter_key_cache.store(...)\n...\ncounter_key_cache.load()",
+          "category": "repeated_global_get"
+        }
+      ],
+      "has_changes": true,
+      "source": "deterministic"
+    },
+    "slm_status": "complete"
+  },
+  "events": [
+    {
+      "name": "agent_decision",
+      "detail": "Call paid optimizer (high priority)",
+      "timestamp": "2026-08-12T18:06:00.825Z"
+    },
+    {
+      "name": "request_sent",
+      "detail": "POST http://localhost:4022/api/optimize",
+      "timestamp": "2026-08-12T18:06:00.875Z"
+    },
+    {
+      "name": "payment_required",
+      "detail": "402 Payment Required · 10000 atomic units · algorand:SGO1GKSzyE7IEPItTxCByw9x8FmnrCDexi9/cOUJOiI=",
+      "timestamp": "2026-08-12T18:06:00.886Z"
+    },
+    {
+      "name": "payment_policy_approved",
+      "detail": "Policy accepted · max 10000 atomic units",
+      "timestamp": "2026-08-12T18:06:00.887Z"
+    },
+    {
+      "name": "payment_signed",
+      "detail": "x402 payment payload signed by agent wallet",
+      "timestamp": "2026-08-12T18:06:01.236Z"
+    },
+    {
+      "name": "payment_submitted",
+      "detail": "Submitting signed payment with request retry",
+      "timestamp": "2026-08-12T18:06:01.237Z"
+    },
+    {
+      "name": "retrying",
+      "detail": "Retrying the original request with x402 payment proof",
+      "timestamp": "2026-08-12T18:06:01.239Z"
+    },
+    {
+      "name": "payment_verified",
+      "detail": "Facilitator payment verification succeeded",
+      "timestamp": "2026-08-12T18:06:04.978Z"
+    },
+    {
+      "name": "settlement_confirmed",
+      "detail": "Algorand settlement confirmed · 6YRX2OX7PIQF6VA3NLCCKOMGLO4OYOW75PFNLFFYZOVFGRIA5WGQ",
+      "timestamp": "2026-08-12T18:06:04.980Z"
+    },
+    {
+      "name": "report_received",
+      "detail": "Optimization report returned by the paid endpoint",
+      "timestamp": "2026-08-12T18:06:04.982Z"
+    },
+    {
+      "name": "report_received",
+      "detail": "Developer agent received optimization report",
+      "timestamp": "2026-08-12T18:06:04.982Z"
+    },
+    {
+      "name": "adoption_decision",
+      "detail": "Keep original contract: The optimizer did not return TEAL that passed deterministic validation.",
+      "timestamp": "2026-08-12T18:06:04.983Z"
+    }
+  ]
+}

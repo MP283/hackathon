@@ -1,0 +1,48 @@
+#pragma version 8
+// Inefficient: checks sender balance against a minimum threshold
+// before allowing a payment, but does it clumsily.
+
+// BAD: loads global MinTxnFee multiple times instead of caching it
+txn Sender
+balance
+gtxn 0 Fee
+global MinTxnFee
+>=
+&&
+
+// BAD: redundant duplicate + pop instead of just not pushing twice
+txn Amount
+dup
+pop
+int 1000
+>=
+&&
+
+// BAD: recomputing the same txn field twice instead of caching in a scratch var
+txn Receiver
+global CurrentApplicationAddress
+==
+txn Receiver
+global CurrentApplicationAddress
+==
+&&
+&&
+
+// BAD: unnecessary intermediate int arithmetic that always evaluates to same value
+int 5
+int 5
+-
+int 0
+==
+&&
+
+// BAD: using multiple small conditionals instead of a single Cond/branch structure
+txn TypeEnum
+int pay
+==
+bnz approve
+err
+
+approve:
+int 1
+return
